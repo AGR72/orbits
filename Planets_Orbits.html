@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Orbites des planètes</title>
+<meta name="claude:search" content="Simulation du système solaire vue du dessus : les huit planètes sur leurs orbites, positions calculées pour la date choisie ou en temps réel. On peut changer la date, accélérer ou inverser le temps et zoomer. Proche d’un orrery ou d’un « Solar System Scope » simplifié.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:dark;--bg:#05070f;--panel:#10152299;--fg:#e8ecf5;--mut:#8f9ab3;--acc:#ffcb47;--bd:#2a3350;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*,*::before,*::after{box-sizing:inherit}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{display:flex;flex-direction:column}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--bd);background:#0b1020}
+.bar label{color:var(--mut);display:flex;gap:6px;align-items:center}
+input,select,button{background:#151c33;color:var(--fg);border:1px solid var(--bd);border-radius:8px;padding:6px 10px;font:inherit}
+button{cursor:pointer}button:hover{border-color:var(--acc)}
+button.on{background:var(--acc);color:#111;border-color:var(--acc)}
+#wrap{position:relative;flex:1;min-height:0}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#info{position:absolute;left:10px;bottom:10px;background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:8px 10px;backdrop-filter:blur(6px);font-size:12px;max-height:60%;overflow:auto}
+#info div{display:flex;gap:8px;align-items:center;white-space:nowrap}
+#info i{width:9px;height:9px;border-radius:50%;display:inline-block}
+#info b{margin-left:auto;font-weight:500;color:var(--mut);padding-left:12px}
+#date{position:absolute;right:12px;top:10px;text-align:right;font-size:18px;text-shadow:0 1px 4px #000}
+#date small{display:block;color:var(--mut);font-size:12px}
+</style>
+</head>
+<body>
+<div class="bar">
+  <label>Date <input type="datetime-local" id="dt"></label>
+  <button id="now">Maintenant</button>
+  <button id="play" class="on">⏸ Pause</button>
+  <button id="rev" title="Inverser le temps">⇄ Sens</button>
+  <label>Vitesse
+    <select id="spd">
+      <option value="1">Temps réel</option>
+      <option value="3600">1 heure / s</option>
+      <option value="86400" selected>1 jour / s</option>
+      <option value="864000">10 jours / s</option>
+      <option value="2629800">1 mois / s</option>
+      <option value="31557600">1 an / s</option>
+      <option value="315576000">10 ans / s</option>
+    </select>
+  </label>
+  <button id="scale" class="on" title="Rapproche les planètes lointaines">Échelle compressée</button>
+  <button id="zin">＋</button><button id="zout">－</button>
+</div>
+<div id="wrap">
+  <canvas id="c"></canvas>
+  <div id="date"><span id="dlabel"></span><small id="dsub"></small></div>
+  <div id="info"></div>
+</div>
+<script>
+// Éléments képlériens (JPL, valides 1800–2050) : a, e, I, L, ϖ, Ω puis leurs variations par siècle
+const P=[
+{n:'Mercure',c:'#b8b8b8',r:3,el:[0.38709927,0.20563593,7.00497902,252.25032350,77.45779628,48.33076593,0.00000037,0.00001906,-0.00594749,149472.67411175,0.16047689,-0.12534081]},
+{n:'Vénus',c:'#e8c27a',r:4.5,el:[0.72333566,0.00677672,3.39467605,181.97909950,131.60246718,76.67984255,0.00000390,-0.00004107,-0.00078890,58517.81538729,0.00268329,-0.27769418]},
+{n:'Terre',c:'#4da3ff',r:4.5,el:[1.00000261,0.01671123,-0.00001531,100.46457166,102.93768193,0,0.00000562,-0.00004392,-0.01294668,35999.37244981,0.32327364,0]},
+{n:'Mars',c:'#e0613d',r:3.5,el:[1.52371034,0.09339410,1.84969142,-4.55343205,-23.94362959,49.55953891,0.00001847,0.00007882,-0.00813131,19140.30268499,0.44441088,-0.29257343]},
+{n:'Jupiter',c:'#d9a066',r:8,el:[5.20288700,0.04838624,1.30439695,34.39644051,14.72847983,100.47390909,-0.00011607,-0.00013253,-0.00183714,3034.74612775,0.21252668,0.20469106]},
+{n:'Saturne',c:'#e6d197',r:7,el:[9.53667594,0.05386179,2.48599187,49.95424423,92.59887831,113.66242448,-0.00125060,-0.00050991,0.00193609,1222.49362201,-0.41897216,-0.28867794]},
+{n:'Uranus',c:'#8fe3e8',r:6,el:[19.18916464,0.04725744,0.77263783,313.23810451,170.95427630,74.01692503,-0.00196176,-0.00004397,-0.00242939,428.48202785,0.40805281,0.04240589]},
+{n:'Neptune',c:'#5b7cff',r:6,el:[30.06992276,0.00859048,1.77004347,-55.12002969,44.96476227,131.78422574,0.00026291,0.00005105,0.00035372,218.45945325,-0.32241464,-0.00508664]}
+];
+const D=Math.PI/180;
+const jd=ms=>ms/86400000+2440587.5;
+function elems(p,T){const e=p.el;return{a:e[0]+e[6]*T,e:e[1]+e[7]*T,I:(e[2]+e[8]*T)*D,L:e[3]+e[9]*T,w:e[4]+e[10]*T,O:(e[5]+e[11]*T)*D}}
+function toXY(el,E){
+  const w=(el.w*D)-el.O, xp=el.a*(Math.cos(E)-el.e), yp=el.a*Math.sqrt(1-el.e*el.e)*Math.sin(E);
+  const cw=Math.cos(w),sw=Math.sin(w),cO=Math.cos(el.O),sO=Math.sin(el.O),cI=Math.cos(el.I);
+  return[(cw*cO-sw*sO*cI)*xp+(-sw*cO-cw*sO*cI)*yp,(cw*sO+sw*cO*cI)*xp+(-sw*sO+cw*cO*cI)*yp];
+}
+function kepler(M,e){let E=M+e*Math.sin(M);for(let i=0;i<8;i++)E-=(E-e*Math.sin(E)-M)/(1-e*Math.cos(E));return E}
+function posAt(p,T){
+  const el=elems(p,T);let M=((el.L-el.w)%360)*D;
+  M=Math.atan2(Math.sin(M),Math.cos(M));
+  return{el,xy:toXY(el,kepler(M,el.e))};
+}
+
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let W=0,H=0,dpr=1,zoom=1,comp=true,playing=true,dir=1,speed=86400;
+let sim=Date.now(),last=performance.now(),lastUi=0;
+const $=id=>document.getElementById(id);
+function resize(){dpr=window.devicePixelRatio||1;const r=cv.getBoundingClientRect();W=r.width;H=r.height;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);
+function proj(x,y){
+  const r=Math.hypot(x,y)||1e-9, base=Math.min(W,H)/2*0.9;
+  const s=(comp?base/Math.sqrt(31):base/31)*zoom;
+  const f=comp?Math.sqrt(r)/r:1;
+  return[W/2+x*f*s,H/2-y*f*s];
+}
+function pad(n){return String(n).padStart(2,'0')}
+function localStr(ms){const d=new Date(ms);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes())}
+
+const info=$('info');
+info.innerHTML=P.map(p=>`<div><i style="background:${p.c}"></i>${p.n}<b id="d_${p.n}"></b></div>`).join('');
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  const T=(jd(sim)-2451545)/36525;
+  // orbites
+  P.forEach(p=>{
+    const el=elems(p,T);ctx.beginPath();
+    for(let k=0;k<=240;k++){const [x,y]=toXY(el,k/240*2*Math.PI),[sx,sy]=proj(x,y);k?ctx.lineTo(sx,sy):ctx.moveTo(sx,sy)}
+    ctx.strokeStyle=p.c+'66';ctx.lineWidth=1;ctx.stroke();
+  });
+  // Soleil
+  const [cx,cy]=proj(0,0),g=ctx.createRadialGradient(cx,cy,0,cx,cy,22);
+  g.addColorStop(0,'#fff3b0');g.addColorStop(.3,'#ffcb47');g.addColorStop(1,'#ffcb4700');
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(cx,cy,22,0,7);ctx.fill();
+  // planètes
+  ctx.font='12px system-ui,sans-serif';ctx.textBaseline='middle';
+  P.forEach(p=>{
+    const {xy}=posAt(p,T),[sx,sy]=proj(xy[0],xy[1]);
+    ctx.beginPath();ctx.arc(sx,sy,p.r,0,7);ctx.fillStyle=p.c;ctx.fill();
+    ctx.fillStyle='#e8ecf5';ctx.fillText(p.n,sx+p.r+5,sy);
+    p._d=Math.hypot(xy[0],xy[1]);
+  });
+}
+function ui(){
+  const d=new Date(sim);
+  $('dlabel').textContent=d.toLocaleDateString('fr-CH',{day:'numeric',month:'long',year:'numeric'});
+  $('dsub').textContent=d.toLocaleTimeString('fr-CH');
+  if(document.activeElement!==$('dt'))$('dt').value=localStr(sim);
+  P.forEach(p=>{$('d_'+p.n).textContent=(p._d||0).toFixed(3)+' UA'});
+}
+function frame(now){
+  const dt=(now-last)/1000;last=now;
+  if(playing)sim+=dt*speed*dir*1000;
+  draw();
+  if(now-lastUi>200){ui();lastUi=now}
+  requestAnimationFrame(frame);
+}
+$('dt').addEventListener('change',e=>{const t=new Date(e.target.value).getTime();if(!isNaN(t))sim=t});
+$('now').onclick=()=>{sim=Date.now();dir=1;speed=1;$('spd').value='1';playing=true;$('play').className='on';$('play').textContent='⏸ Pause'};
+$('play').onclick=()=>{playing=!playing;$('play').className=playing?'on':'';$('play').textContent=playing?'⏸ Pause':'▶ Lecture'};
+$('rev').onclick=()=>{dir*=-1;$('rev').className=dir<0?'on':''};
+$('spd').onchange=e=>{speed=+e.target.value};
+$('scale').onclick=()=>{comp=!comp;$('scale').className=comp?'on':''};
+$('zin').onclick=()=>{zoom=Math.min(zoom*1.4,40)};
+$('zout').onclick=()=>{zoom=Math.max(zoom/1.4,0.3)};
+cv.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.min(40,Math.max(0.3,zoom*(e.deltaY<0?1.1:1/1.1)))},{passive:false});
+resize();requestAnimationFrame(frame);
+</script>
+</body>
+</html>
